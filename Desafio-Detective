@@ -1,0 +1,301 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+/* Estrutura de território pedida */
+typedef struct {
+    char nome[30];
+    char cor[10];  /* cor do dono: ex "vermelha", "azul", "neutra" */
+    int tropas;
+} Territorio;
+
+/* Funções (prototipos) */
+void atribuirMissao(char* destino, char* missoes[], int totalMissoes);
+int verificarMissao(char* missao, Territorio* mapa, int tamanho, const char* corJogador);
+void exibirMissao(const char* missao); /* passagem por valor (ponteiro constante) */
+void atacar(Territorio* atacante, Territorio* defensor);
+void exibirMapa(Territorio* mapa, int tamanho);
+void liberarMemoria(Territorio* mapa, int tamanho, char** missoesJogadores, int numJogadores);
+
+/* Implementação */
+
+/* Sorteia uma missão e copia para 'destino' (destino deve já ter sido alocado pelo chamador) */
+void atribuirMissao(char* destino, char* missoes[], int totalMissoes) {
+    int idx = rand() % totalMissoes;
+    /* copia segura assumindo destino grande o suficiente (chamador aloca) */
+    strcpy(destino, missoes[idx]);
+}
+
+/* Exibe a missão (passagem por valor: const char* - não modifica) */
+void exibirMissao(const char* missao) {
+    printf("Sua missão: %s\n", missao);
+}
+
+/* Função de ataque:
+   - rola dado para atacante e defensor (1..6)
+   - se atacante ganha:
+       - defensor recebe a cor do atacante
+       - transfere metade (tropa/2) das tropas do atacante para o defensor (mínimo 1 se possível)
+       - atualiza tropas de atacante
+   - se atacante perde:
+       - atacante perde 1 tropa (se tiver >0)
+*/
+void atacar(Territorio* atacante, Territorio* defensor) {
+    int dadoAtq = (rand() % 6) + 1;
+    int dadoDef = (rand() % 6) + 1;
+    printf("Rolagem: Atacante %d x Defensor %d\n", dadoAtq, dadoDef);
+    if (dadoAtq > dadoDef) {
+        /* atacante vence */
+        int transferencia = atacante->tropas / 2;
+        if (transferencia < 1 && atacante->tropas > 1) transferencia = 1;
+        if (transferencia > atacante->tropas) transferencia = atacante->tropas;
+        /* atualiza cor e tropas do defensor */
+        strcpy(defensor->cor, atacante->cor);
+        defensor->tropas += transferencia;
+        atacante->tropas -= transferencia;
+        if (atacante->tropas < 0) atacante->tropas = 0;
+        printf("Ataque bem-sucedido! %s toma %s e transfere %d tropas.\n", atacante->nome, defensor->nome, transferencia);
+    } else {
+        /* atacante perde 1 tropa */
+        if (atacante->tropas > 0) atacante->tropas -= 1;
+        printf("Ataque falhou. %s perde 1 tropa.\n", atacante->nome);
+    }
+}
+
+/*
+  verificarMissao:
+  Recebe a missão (string), o mapa e a cor do jogador a ser verificada.
+  Observação: originalmente o enunciado sugeriu o protótipo sem cor, mas para checar
+  corretamente "conquistar X territórios" precisamos saber qual jogador (qual cor)
+  estamos verificando — por isso adicionamos o parâmetro corJogador.
+  Retorna 1 se cumprida, 0 caso contrário.
+*/
+int verificarMissao(char* missao, Territorio* mapa, int tamanho, const char* corJogador) {
+    /* Missões implementadas (lógicas simples):
+       - "Conquistar 3 territorios seguidos"
+       - "Eliminar todas as tropas da cor vermelha"
+       - "Conquistar 5 territorios" (contagem qualquer)
+       - "Ter mais tropas que o adversário"
+       - "Conquistar o territorio X" (nome exato)
+    */
+    if (strstr(missao, "Conquistar 3 territorios seguidos") != NULL) {
+        /* verifica se existe sequência de 3 territórios consecutivos com a cor do jogador */
+        int consec = 0;
+        for (int i = 0; i < tamanho; ++i) {
+            if (strcmp(mapa[i].cor, corJogador) == 0) {
+                consec++;
+                if (consec >= 3) return 1;
+            } else consec = 0;
+        }
+        return 0;
+    } else if (strstr(missao, "Eliminar todas as tropas da cor vermelha") != NULL) {
+        /* verifica se não existe nenhum território com cor "vermelha" ou tropas > 0 com essa cor */
+        for (int i = 0; i < tamanho; ++i) {
+            if (strcmp(mapa[i].cor, "vermelha") == 0 && mapa[i].tropas > 0) return 0;
+        }
+        return 1;
+    } else if (strstr(missao, "Conquistar 5 territorios") != NULL) {
+        int cont = 0;
+        for (int i = 0; i < tamanho; ++i) if (strcmp(mapa[i].cor, corJogador) == 0) cont++;
+        return (cont >= 5) ? 1 : 0;
+    } else if (strstr(missao, "Ter mais tropas que o adversario") != NULL) {
+        /* soma tropas do jogador e do adversário (assume 2 jogadores: 'vermelha' e 'azul') */
+        int somaJog = 0, somaAdv = 0;
+        const char* outro = (strcmp(corJogador, "vermelha") == 0) ? "azul" : "vermelha";
+        for (int i = 0; i < tamanho; ++i) {
+            if (strcmp(mapa[i].cor, corJogador) == 0) somaJog += mapa[i].tropas;
+            if (strcmp(mapa[i].cor, outro) == 0) somaAdv += mapa[i].tropas;
+        }
+        return (somaJog > somaAdv) ? 1 : 0;
+    } else if (strstr(missao, "Conquistar o territorio") != NULL) {
+        /* procura o nome do território especificado na string da missão (ex: "Conquistar o territorio Fortaleza") */
+        /* extraímos o nome depois da palavra 'territorio' */
+        char* pos = strstr(missao, "territorio");
+        if (!pos) return 0;
+        pos += strlen("territorio");
+        while (*pos == ' ' || *pos == ':') pos++;
+        char alvo[30];
+        strncpy(alvo, pos, 29);
+        alvo[29] = '\0';
+        /* remove eventual newline no final */
+        for (int i = strlen(alvo)-1; i >= 0; --i) {
+            if (alvo[i] == '\n' || alvo[i] == '\r') alvo[i] = '\0';
+            else break;
+        }
+        for (int i = 0; i < tamanho; ++i) {
+            if (strcmp(mapa[i].nome, alvo) == 0 && strcmp(mapa[i].cor, corJogador) == 0) return 1;
+        }
+        return 0;
+    }
+    /* missão não reconhecida -> retornar 0 por segurança */
+    return 0;
+}
+
+/* Exibe o mapa de forma simples */
+void exibirMapa(Territorio* mapa, int tamanho) {
+    printf("Mapa atual:\n");
+    printf("%-3s %-15s %-10s %-7s\n", "ID", "Nome", "Cor", "Tropas");
+    for (int i = 0; i < tamanho; ++i) {
+        printf("%-3d %-15s %-10s %-7d\n", i, mapa[i].nome, mapa[i].cor, mapa[i].tropas);
+    }
+}
+
+/* Libera memória alocada dinamicamente:
+   - mapa (se alocado)
+   - array de strings de missões dos jogadores (cada string + o array)
+*/
+void liberarMemoria(Territorio* mapa, int tamanho, char** missoesJogadores, int numJogadores) {
+    if (mapa) free(mapa);
+    if (missoesJogadores) {
+        for (int i = 0; i < numJogadores; ++i) {
+            if (missoesJogadores[i]) free(missoesJogadores[i]);
+        }
+        free(missoesJogadores);
+    }
+}
+
+/* Main: demonstra um pequeno jogo com 2 jogadores */
+int main() {
+    srand((unsigned int)time(NULL));
+
+    /* 1) Criação do vetor de missões (pelo menos 5) */
+    char* missoesDisponiveis[] = {
+        "Conquistar 3 territorios seguidos",
+        "Eliminar todas as tropas da cor vermelha",
+        "Conquistar 5 territorios",
+        "Ter mais tropas que o adversario",
+        "Conquistar o territorio Fortaleza"
+    };
+    int totalMissoes = sizeof(missoesDisponiveis) / sizeof(missoesDisponiveis[0]);
+
+    /* 2) Preparando mapa (dinamicamente) */
+    int numTerritorios = 8;
+    Territorio* mapa = (Territorio*) calloc(numTerritorios, sizeof(Territorio));
+    if (!mapa) {
+        perror("Falha ao alocar mapa");
+        return 1;
+    }
+
+    /* Inicializa nomes e uma distribuição inicial de cores/tropas */
+    char* nomes[] = {"Fortaleza", "Colina", "Vale", "Ponte", "Porto", "Vila", "Deserto", "Mina"};
+    char* coresIniciais[] = {"vermelha", "vermelha", "azul", "azul", "neutra", "neutra", "vermelha", "azul"};
+    int tropasIniciais[] = {5, 3, 4, 2, 1, 1, 2, 3};
+
+    for (int i = 0; i < numTerritorios; ++i) {
+        strncpy(mapa[i].nome, nomes[i], sizeof(mapa[i].nome)-1);
+        mapa[i].nome[sizeof(mapa[i].nome)-1] = '\0';
+        strncpy(mapa[i].cor, coresIniciais[i], sizeof(mapa[i].cor)-1);
+        mapa[i].cor[sizeof(mapa[i].cor)-1] = '\0';
+        mapa[i].tropas = tropasIniciais[i];
+    }
+
+    /* 3) Jogadores: cores fixas para este exemplo (vermelha e azul) */
+    int numJogadores = 2;
+    char* coresJogadores[] = {"vermelha", "azul"};
+
+    /* aloca dinamicamente as missões de cada jogador (cada string) */
+    char** missoesJogadores = (char**) malloc(numJogadores * sizeof(char*));
+    if (!missoesJogadores) {
+        perror("Falha ao alocar missoesJogadores");
+        free(mapa);
+        return 1;
+    }
+    for (int i = 0; i < numJogadores; ++i) {
+        missoesJogadores[i] = (char*) malloc(100 * sizeof(char)); /* 100 bytes por missão */
+        if (!missoesJogadores[i]) {
+            perror("Falha ao alocar missoesJogadores[i]");
+            /* libera os alocados até agora */
+            for (int j = 0; j < i; ++j) free(missoesJogadores[j]);
+            free(missoesJogadores);
+            free(mapa);
+            return 1;
+        }
+        /* atribui a missão (copia para a memória alocada) */
+        atribuirMissao(missoesJogadores[i], missoesDisponiveis, totalMissoes);
+    }
+
+    /* Exibe missão apenas uma vez por jogador (início do jogo) */
+    printf("=== MISSÕES INICIAIS ===\n");
+    for (int i = 0; i < numJogadores; ++i) {
+        printf("Jogador %d (%s): ", i+1, coresJogadores[i]);
+        exibirMissao(missoesJogadores[i]); /* passada por valor (const pointer) para exibição */
+    }
+    printf("=========================\n\n");
+
+    /* Loop de jogo: cada jogador toma um turno */
+    int turno = 0;
+    int vencedor = -1;
+    while (1) {
+        int jogadorAtual = turno % numJogadores;
+        printf("\n--- Turno do Jogador %d (%s) ---\n", jogadorAtual+1, coresJogadores[jogadorAtual]);
+
+        exibirMapa(mapa, numTerritorios);
+
+        /* Interação simples: escolher ataque ou passar */
+        printf("Digite 'a' para atacar ou 'p' para passar (q para sair): ");
+        char opcao;
+        scanf(" %c", &opcao);
+        if (opcao == 'q') {
+            printf("Jogo encerrado pelo jogador.\n");
+            break;
+        } else if (opcao == 'p') {
+            printf("Jogador %d passou.\n", jogadorAtual+1);
+        } else if (opcao == 'a') {
+            /* escolher indices de atacante e defensor */
+            int idAtq, idDef;
+            printf("Escolha ID do territorio ATACANTE (sua cor=%s e deve ter >0 tropas): ", coresJogadores[jogadorAtual]);
+            scanf("%d", &idAtq);
+            if (idAtq < 0 || idAtq >= numTerritorios) {
+                printf("ID inválido.\n");
+            } else {
+                if (strcmp(mapa[idAtq].cor, coresJogadores[jogadorAtual]) != 0) {
+                    printf("Voce só pode atacar a partir de um territorio que te pertence.\n");
+                } else if (mapa[idAtq].tropas <= 0) {
+                    printf("Territorio atacante não tem tropas suficientes.\n");
+                } else {
+                    printf("Escolha ID do territorio DEFENSOR: ");
+                    scanf("%d", &idDef);
+                    if (idDef < 0 || idDef >= numTerritorios) {
+                        printf("ID inválido.\n");
+                    } else if (strcmp(mapa[idDef].cor, coresJogadores[jogadorAtual]) == 0) {
+                        printf("Voce não pode atacar seu proprio territorio.\n");
+                    } else {
+                        atacar(&mapa[idAtq], &mapa[idDef]);
+                    }
+                }
+            }
+        } else {
+            printf("Opcao inválida. Pulei a vez.\n");
+        }
+
+        /* Verificação silenciosa da missão do jogador atual */
+        if (verificarMissao(missoesJogadores[jogadorAtual], mapa, numTerritorios, coresJogadores[jogadorAtual])) {
+            vencedor = jogadorAtual;
+            printf("\n***** MISSÃO CUMPRIDA! Jogador %d (%s) venceu! *****\n", vencedor+1, coresJogadores[vencedor]);
+            printf("Missão cumprida: %s\n", missoesJogadores[vencedor]);
+            break;
+        }
+
+        /* também, por segurança, podemos checar se outro jogador já cumpriu (opcional) */
+        /* (a regra do enunciado pede checar ao final de cada turno se algum jogador cumpriu) */
+        for (int j = 0; j < numJogadores; ++j) {
+            if (j == jogadorAtual) continue;
+            if (verificarMissao(missoesJogadores[j], mapa, numTerritorios, coresJogadores[j])) {
+                vencedor = j;
+                printf("\n***** MISSÃO CUMPRIDA! Jogador %d (%s) venceu! *****\n", vencedor+1, coresJogadores[vencedor]);
+                printf("Missão cumprida: %s\n", missoesJogadores[vencedor]);
+                break;
+            }
+        }
+        if (vencedor != -1) break;
+
+        turno++;
+    }
+
+    /* Libera memória alocada */
+    liberarMemoria(mapa, numTerritorios, missoesJogadores, numJogadores);
+
+    printf("Memoria liberada. Fim do programa.\n");
+    return 0;
+}
